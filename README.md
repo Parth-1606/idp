@@ -59,13 +59,13 @@ idp/
 ├── .env.example          # config template (copy to .env — never commit secrets)
 ├── backend/
 │   ├── app/
-│   │   ├── main.py       # FastAPI app factory, CORS, lifespan
+│   │   ├── main.py       # FastAPI app factory, CORS, lifespan, routers
 │   │   ├── core/         # config.py (pydantic-settings), logging.py
-│   │   ├── api/          # routers (health; records/upload in later stages)
+│   │   ├── api/          # health.py, upload.py (+ records in later stages)
 │   │   ├── services/     # preprocess, ocr, classify, extract (one per step)
 │   │   ├── models/       # Pydantic schemas / status enum
 │   │   ├── db/           # MongoDB (Motor) connection
-│   │   └── utils/
+│   │   └── utils/        # files.py: validation helpers (magic bytes, size cap)
 │   ├── tests/            # pytest unit tests
 │   └── uploads/          # stored source files (gitignored)
 ├── frontend/             # React + MUI (Vite + TypeScript)
@@ -139,7 +139,7 @@ Base URL: `http://127.0.0.1:8000` — full interactive docs at `/docs`.
 | Method | Path                      | Purpose                                   | Status     |
 | ------ | ------------------------- | ----------------------------------------- | ---------- |
 | GET    | `/health`                 | App + database status                     | ✅ Stage 1 |
-| POST   | `/upload`                 | Upload document, run pipeline (background)| ⏳ Stage 2 |
+| POST   | `/upload`                 | Validate, store & preprocess a document   | ✅ Stage 2 |
 | GET    | `/records`                | Search / filter / paginate records        | ⏳ Stage 6 |
 | GET    | `/records/{id}`           | Fetch one record                          | ⏳ Stage 6 |
 | PATCH  | `/records/{id}`           | Save corrections / mark verified          | ⏳ Stage 6 |
@@ -147,12 +147,22 @@ Base URL: `http://127.0.0.1:8000` — full interactive docs at `/docs`.
 | GET    | `/records/{id}/file`      | Original document / page image            | ⏳ Stage 6 |
 | GET    | `/export?format=csv\|json`| Export records                            | ⏳ Stage 6 |
 
+**`POST /upload`** (Stage 2): multipart `file`, allowed types PDF/PNG/JPG/JPEG/TIFF
+(verified by magic bytes, not just extension), size capped by `MAX_UPLOAD_MB`.
+On success `201` returns `{ id, filename, mime_type, page_count, file_path,
+pages[], status }` where `pages` lists the preprocessed page images
+(`uploads/{id}/page_001.png`, ...). Runs synchronously for now; from Stage 6 the
+pipeline moves to a background task that also persists a MongoDB record.
+
+Error responses: `415` unsupported type · `413` too large · `400` empty or
+unreadable document · `422` missing file field.
+
 ---
 
 ## Roadmap (stages)
 
 - [x] **Stage 1** — Scaffold: structure, FastAPI + React/MUI boilerplate, config, MongoDB connection, `/health`, README
-- [ ] **Stage 2** — Upload endpoint, validation, storage, PDF→image, OpenCV preprocessing
+- [x] **Stage 2** — Upload endpoint, validation, storage, PDF→image, OpenCV preprocessing
 - [ ] **Stage 3** — OCR service (PaddleOCR + Tesseract fallback) with text + boxes
 - [ ] **Stage 4** — Document classification (Gemini + heuristic fallback)
 - [ ] **Stage 5** — LLM field extraction (prompts, schemas, validation/normalization)

@@ -6,6 +6,7 @@ works whether it is started from the repo root or from `backend/`).
 """
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
 
     # Uploads
     max_upload_mb: int = 10
+    upload_dir: str = "uploads"  # relative to backend/ unless absolute
 
     # CORS
     cors_origins: str = "http://localhost:5173"
@@ -47,6 +49,14 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def uploads_path(self) -> Path:
+        """Absolute upload storage directory (backend/uploads by default)."""
+        path = Path(self.upload_dir)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[2] / path
+        return path
 
 
 @lru_cache

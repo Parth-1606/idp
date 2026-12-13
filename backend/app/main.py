@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import health
+from app.api import health, upload
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.db.mongo import close_db
@@ -44,6 +44,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(health.router)
+    app.include_router(upload.router)
     return app
 
 
