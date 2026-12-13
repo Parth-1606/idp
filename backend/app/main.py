@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.api import health, upload
 from app.core.config import get_settings
@@ -45,6 +46,12 @@ def create_app() -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(upload.router)
+
+    # Serve stored files (originals + preprocessed page images) so the
+    # frontend can render pages and OCR overlays. Starlette's StaticFiles
+    # blocks path traversal; the directory only contains our own uploads.
+    settings.uploads_path.mkdir(parents=True, exist_ok=True)
+    app.mount("/uploads", StaticFiles(directory=settings.uploads_path), name="uploads")
     return app
 
 

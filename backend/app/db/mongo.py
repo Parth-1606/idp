@@ -1,5 +1,6 @@
 """MongoDB connection management (Motor async driver)."""
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -27,11 +28,21 @@ def get_db() -> AsyncIOMotorDatabase:
     return get_client()[get_settings().mongodb_db]
 
 
+# Health checks must answer fast even when Mongo is unreachable: the driver's
+# own server-selection timeout is 30s, which would stall /health for that long.
+PING_TIMEOUT_SECONDS = 2.0
+
+
 async def ping_db() -> bool:
-    """Return True when MongoDB answers a ping, False otherwise."""
+    """Return True when MongoDB answers a ping within PING_TIMEOUT_SECONDS."""
     try:
-        await get_client().admin.command("ping")
+        await asyncio.wait_for(
+            get_client().admin.command("ping"), timeout=PING_TIMEOUT_SECONDS
+        )
         return True
+    except asyncio.TimeoutError:
+        logger.warning("MongoDB ping timed out after %.0fs", PING_TIMEOUT_SECONDS)
+        return False
     except Exception as exc:  # noqa: BLE001 - any connection error means "down"
         logger.warning("MongoDB ping failed: %s", exc)
         return False
