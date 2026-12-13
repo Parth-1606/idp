@@ -79,8 +79,9 @@ idp/
 
 ### Prerequisites
 
-- Python 3.10+ (developed on 3.14)
+- **Python 3.12** (required by PaddlePaddle — 3.10–3.12 supported; not 3.13/3.14)
 - Node.js 18+
+- **Tesseract OCR** binary (fallback engine) — `winget install UB-Mannheim.TesseractOCR`
 - MongoDB — Atlas free tier, or local (`MONGODB_URI` in `.env`)
 - Google Gemini API key (classification + extraction)
 
@@ -91,14 +92,15 @@ copy .env.example .env
 # then edit .env and fill in GEMINI_API_KEY and MONGODB_URI
 ```
 
-| Variable         | Default                        | Purpose                          |
-| ---------------- | ------------------------------ | -------------------------------- |
-| `GEMINI_API_KEY` | _(empty)_                      | Gemini classification/extraction |
-| `MONGODB_URI`    | `mongodb://localhost:27017`    | MongoDB connection string        |
-| `MONGODB_DB`     | `idp`                          | Database name                    |
-| `OCR_ENGINE`     | `paddle`                       | `paddle` primary / `tesseract`   |
-| `MAX_UPLOAD_MB`  | `10`                           | Upload size limit                |
-| `CORS_ORIGINS`   | `http://localhost:5173`        | Allowed frontend origins         |
+| Variable            | Default                     | Purpose                                 |
+| ------------------- | --------------------------- | --------------------------------------- |
+| `GEMINI_API_KEY`    | _(empty)_                   | Gemini classification/extraction        |
+| `MONGODB_URI`       | `mongodb://localhost:27017` | MongoDB connection string               |
+| `MONGODB_DB`        | `idp`                       | Database name                           |
+| `OCR_ENGINE`        | `paddle`                    | `paddle` primary / `tesseract` fallback |
+| `TESSERACT_CMD`     | _(auto-detect)_             | Explicit path to `tesseract.exe`        |
+| `MAX_UPLOAD_MB`     | `10`                        | Upload size limit                       |
+| `CORS_ORIGINS`      | `http://localhost:5173`     | Allowed frontend origins                |
 
 ### 2. Backend
 
@@ -139,7 +141,7 @@ Base URL: `http://127.0.0.1:8000` — full interactive docs at `/docs`.
 | Method | Path                      | Purpose                                   | Status     |
 | ------ | ------------------------- | ----------------------------------------- | ---------- |
 | GET    | `/health`                 | App + database status                     | ✅ Stage 1 |
-| POST   | `/upload`                 | Validate, store & preprocess a document   | ✅ Stage 2 |
+| POST   | `/upload`                 | Validate, store, preprocess + OCR        | ✅ Stage 3 |
 | GET    | `/records`                | Search / filter / paginate records        | ⏳ Stage 6 |
 | GET    | `/records/{id}`           | Fetch one record                          | ⏳ Stage 6 |
 | PATCH  | `/records/{id}`           | Save corrections / mark verified          | ⏳ Stage 6 |
@@ -147,15 +149,30 @@ Base URL: `http://127.0.0.1:8000` — full interactive docs at `/docs`.
 | GET    | `/records/{id}/file`      | Original document / page image            | ⏳ Stage 6 |
 | GET    | `/export?format=csv\|json`| Export records                            | ⏳ Stage 6 |
 
-**`POST /upload`** (Stage 2): multipart `file`, allowed types PDF/PNG/JPG/JPEG/TIFF
+**`POST /upload`** (Stages 2–3): multipart `file`, allowed types PDF/PNG/JPG/JPEG/TIFF
 (verified by magic bytes, not just extension), size capped by `MAX_UPLOAD_MB`.
-On success `201` returns `{ id, filename, mime_type, page_count, file_path,
-pages[], status }` where `pages` lists the preprocessed page images
-(`uploads/{id}/page_001.png`, ...). Runs synchronously for now; from Stage 6 the
-pipeline moves to a background task that also persists a MongoDB record.
+Runs the pipeline **preprocess → OCR** synchronously. On success `201` returns
+`{ id, filename, mime_type, page_count, file_path, pages[], ocr_engine, ocr[],
+status }` where `pages` lists the preprocessed page images
+(`uploads/{id}/page_001.png`, ...) and `ocr[]` holds one entry per page:
+`{ page, text, words: [{ text, bbox: [x1,y1,x2,y2], confidence }] }`.
 
 Error responses: `415` unsupported type · `413` too large · `400` empty or
-unreadable document · `422` missing file field.
+unreadable document · `500` OCR failure · `422` missing file field.
+
+### OCR engines
+
+- **Primary: PaddleOCR 3** (`PP-OCRv6`, `lang=en`) — models auto-download from
+  Hugging Face on first use to `~/.paddlex/official_models/`.
+- **Fallback: Tesseract 5** (`eng.traineddata` bundled with the installer).
+- The preferred engine comes from `OCR_ENGINE`; if it fails to load or run, the
+  other engine is tried automatically and the response reports `ocr_engine`
+  with what actually ran. An `OcrError` is raised only when both fail.
+- Note: PaddlePaddle 3.3 on Windows needs `PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0`
+  (set automatically by the service) to avoid a oneDNN/PIR inference crash.
+- Note: on managed Windows devices an Application Control policy may
+  transiently block `libpaddle.pyd`; the automatic Tesseract fallback keeps the
+  pipeline working in that case.
 
 ---
 
@@ -163,7 +180,7 @@ unreadable document · `422` missing file field.
 
 - [x] **Stage 1** — Scaffold: structure, FastAPI + React/MUI boilerplate, config, MongoDB connection, `/health`, README
 - [x] **Stage 2** — Upload endpoint, validation, storage, PDF→image, OpenCV preprocessing
-- [ ] **Stage 3** — OCR service (PaddleOCR + Tesseract fallback) with text + boxes
+- [x] **Stage 3** — OCR service (PaddleOCR + Tesseract fallback) with text + boxes
 - [ ] **Stage 4** — Document classification (Gemini + heuristic fallback)
 - [ ] **Stage 5** — LLM field extraction (prompts, schemas, validation/normalization)
 - [ ] **Stage 6** — MongoDB persistence + records API (list/search/get/patch/delete/export)

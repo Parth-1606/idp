@@ -34,6 +34,7 @@ class Settings(BaseSettings):
 
     # Processing layer
     ocr_engine: str = "paddle"  # "paddle" | "tesseract"
+    tesseract_cmd: str = ""     # explicit path to tesseract.exe (optional)
 
     # Uploads
     max_upload_mb: int = 10

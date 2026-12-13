@@ -26,6 +26,24 @@ def upload_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings
     return settings
 
 
+@pytest.fixture(autouse=True)
+def fake_ocr(monkeypatch: pytest.MonkeyPatch):
+    """Upload tests exercise the endpoint, not the OCR engines.
+
+    OCR itself is covered by tests/test_ocr.py (including real engines).
+    """
+    from app.models.ocr import OcrPage
+
+    def _fake(images, engine=None):
+        pages = [
+            OcrPage(page=i + 1, text="MOCK TEXT", words=[])
+            for i in range(len(images))
+        ]
+        return pages, engine or "paddle"
+
+    monkeypatch.setattr("app.api.upload.ocr_document", _fake)
+
+
 def _post_file(client: TestClient, name: str, content: bytes, mime: str):
     return client.post(
         "/upload",
@@ -47,6 +65,8 @@ def test_upload_png_returns_metadata_and_page_image(
     assert body["mime_type"] == "image/png"
     assert body["page_count"] == 1
     assert body["status"] == "processed"
+    assert body["ocr_engine"] in ("paddle", "tesseract")
+    assert len(body["ocr"]) == 1
     assert len(body["id"]) == 32  # uuid4 hex
 
     root = upload_settings.uploads_path

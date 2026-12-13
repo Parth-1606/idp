@@ -14,10 +14,13 @@ import time
 import uuid
 from pathlib import Path
 
+import cv2
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.core.config import get_settings
+from app.models.ocr import OcrPage
+from app.services.ocr import OcrError, ocr_document
 from app.services.preprocess import PreprocessError, preprocess_document
 from app.utils.files import (
     ALLOWED_EXTENSIONS,
@@ -34,7 +37,7 @@ router = APIRouter(tags=["upload"])
 
 
 class UploadResponse(BaseModel):
-    """Metadata returned after a successful upload + preprocessing."""
+    """Metadata returned after a successful upload + preprocessing + OCR."""
 
     id: str
     filename: str
@@ -42,6 +45,8 @@ class UploadResponse(BaseModel):
     page_count: int
     file_path: str
     pages: list[str]
+    ocr_engine: str
+    ocr: list[OcrPage]
     status: str = "processed"
 
 
@@ -114,12 +119,23 @@ def upload(file: UploadFile = File(...)) -> UploadResponse:
 
     # Paths are reported relative to the backend root, POSIX-style.
     root = settings.uploads_path.parent
+
+    # 6. OCR every preprocessed page -> text + word bounding boxes.
+    page_images = [cv2.imread(str(p)) for p in page_paths]
+    try:
+        ocr_pages, used_engine = ocr_document(page_images)
+    except OcrError as exc:
+        logger.error("OCR failed for %s: %s", original, exc)
+        raise HTTPException(status_code=500, detail=f"OCR failed: {exc}")
+
     elapsed_ms = (time.perf_counter() - started) * 1000
     logger.info(
-        "upload ok: %s (%s, %d page(s), %.0f ms) -> %s",
+        "upload ok: %s (%s, %d page(s), ocr=%s, %d words, %.0f ms) -> %s",
         original,
         mime,
         len(page_paths),
+        used_engine,
+        sum(len(p.words) for p in ocr_pages),
         elapsed_ms,
         record_id,
     )
@@ -131,5 +147,7 @@ def upload(file: UploadFile = File(...)) -> UploadResponse:
         page_count=len(page_paths),
         file_path=source_path.relative_to(root).as_posix(),
         pages=[p.relative_to(root).as_posix() for p in page_paths],
+        ocr_engine=used_engine,
+        ocr=ocr_pages,
         status="processed",
     )
